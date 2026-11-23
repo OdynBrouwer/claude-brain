@@ -15,6 +15,7 @@ Registration:
 """
 
 import datetime
+import importlib.util
 import os
 import pathlib
 import re
@@ -28,9 +29,9 @@ try:
 except ImportError:  # pragma: no cover - mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer
 
-# fuzzy_search is in scripts/ - add to path
+# fuzzy_search is in scripts/ - add to path (the module itself is imported
+# lazily inside search_transcripts, keeping MCP startup fast)
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from scripts.fuzzy_search import fuzzy_correct
 
 # ---------------------------------------------------------------------------
 # Setup
@@ -54,14 +55,29 @@ def get_db():
     return conn
 
 # Semantic search - SQLite + numpy (Decision 89)
+# Availability is probed with find_spec (cheap). The actual imports of numpy and
+# sentence_transformers (which pull in torch, ~10-15s) are deferred until first
+# use so the MCP handshake stays well inside Claude Code's startup timeout.
 SEMANTIC_AVAILABLE = False
-_embed_model = None
 try:
-    from sentence_transformers import SentenceTransformer
-    import numpy as np
-    SEMANTIC_AVAILABLE = True
-except (ImportError, Exception):
-    pass
+    SEMANTIC_AVAILABLE = (
+        importlib.util.find_spec("sentence_transformers") is not None
+        and importlib.util.find_spec("numpy") is not None
+    )
+except Exception:
+    SEMANTIC_AVAILABLE = False
+
+_embed_model = None
+_np = None
+
+
+def _get_numpy():
+    """Lazily import numpy (see SEMANTIC_AVAILABLE note above)."""
+    global _np
+    if _np is None:
+        import numpy as np
+        _np = np
+    return _np
 
 
 def _get_embed_model():
@@ -69,6 +85,7 @@ def _get_embed_model():
     global _embed_model
     if _embed_model is not None:
         return _embed_model
+    from sentence_transformers import SentenceTransformer
     sem_config = CONFIG.get("semantic_search", {})
     model_name = sem_config.get("model", "all-MiniLM-L6-v2")
     _embed_model = SentenceTransformer(model_name)
@@ -302,6 +319,7 @@ def search_transcripts(
         if not keywords:
             return f"No results for '{query}'."
 
+        from scripts.fuzzy_search import fuzzy_correct  # lazy: keeps startup fast
         corrected, corrections = fuzzy_correct(keywords, DB_PATH)
         fts_query = _keywords_to_fts(corrected)
         rows = _run_fts_query(conn, fts_query, project, limit, recency_bias)
@@ -553,6 +571,7 @@ def search_semantic(
         return "Semantic search is unavailable (sentence-transformers or numpy not installed)."
 
     try:
+        np = _get_numpy()  # lazy: numpy import is deferred to first semantic use
         model = _get_embed_model()
         query_embedding = model.encode(query)
         query_vec = np.array(query_embedding, dtype=np.float32)
