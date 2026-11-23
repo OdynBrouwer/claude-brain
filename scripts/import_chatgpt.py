@@ -133,6 +133,10 @@ def extract_messages(conversation):
     # Build ordered message list by following parent→child chain
     messages = []
     for node_id, node in mapping.items():
+        # Synthetic root placeholder node; may duplicate the first real
+        # message and repeats across conversations -> skip
+        if node_id == "client-created-root":
+            continue
         msg = node.get("message")
         if not msg:
             continue
@@ -532,7 +536,7 @@ def cmd_import(args):
                 """INSERT INTO transcripts
                    (session_id, project, uuid, type, role, content, timestamp, source, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (f"chatgpt_{conv_id}", project, node_id,
+                (f"chatgpt_{conv_id}", project, f"{conv_id}:{node_id}",
                  "text", sender, content, ts, "chatgpt", now)
             )
             total_transcripts += 1
