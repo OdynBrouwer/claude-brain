@@ -2,8 +2,13 @@
 """post-compact.py - Claude Code PostCompact hook for claude-brain.
 
 Fires after context compaction completes.
-Re-injects brain context (recent session notes, project summary)
-so Claude immediately has memory after losing it to compaction.
+Emits a display-only systemMessage with recent brain context.
+
+Claude Code 2.x rejects hookSpecificOutput/additionalContext for
+PostCompact; only the universal output fields, including systemMessage,
+are accepted. The message is therefore shown to the user and is not
+injected into the model. The next UserPromptSubmit hook performs the
+normal brain search.
 
 Reuses the same DB queries as session-start.py but returns a
 lighter payload (no checklist, no NEXT_SESSION.md, no gap detection).
@@ -93,12 +98,10 @@ def main():
 
         if lines:
             context = "\n".join(lines)
-            print(json.dumps({
-                "hookSpecificOutput": {
-                    "hookEventName": "PostCompact",
-                    "additionalContext": context
-                }
-            }))
+            # PostCompact accepts only the universal output fields; Claude Code
+            # rejects hookSpecificOutput for this event. systemMessage is
+            # display-only, so this is a notification rather than model context.
+            print(json.dumps({"systemMessage": context}))
         else:
             print("{}")
 
